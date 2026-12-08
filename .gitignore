@@ -1,0 +1,6 @@
+venv/
+__pycache__/
+*.pyc
+.env
+comments_tagged_1k.csv
+comments_untagged_10k.csv
