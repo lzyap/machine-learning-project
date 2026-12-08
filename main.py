@@ -1,5 +1,5 @@
-
 import pandas as pd
+import re
 
 from sklearn.model_selection import train_test_split
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -7,16 +7,23 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score
 from sklearn.metrics import classification_report
 
-df = pd.read_csv("comments_tagged_1k.csv")
-X = df["message"].fillna("")
+# Handle repeated letters
+def normalize_repeated_letters(text):
+    return re.sub(r"([a-zA-Z])\1{2,}", r"\1\1", text)
+
+df = pd.read_csv("comments_tagged_10k.csv")
+X = df["message"].fillna("").apply(normalize_repeated_letters)
 y = df["sentiment"]
 
 X_train, X_test, y_train, y_test = train_test_split(
-    X, y, test_size=0.5, random_state=1000000000
+    X, y, test_size=0.2, random_state=10000000
 )
 
 # convert text into numbers
-vectorizer = TfidfVectorizer()
+vectorizer = TfidfVectorizer(
+    token_pattern=r"(?u)\b\w+\b|[^\w\s]", # emoji handling
+    ngram_range=(1, 2)
+)
 X_train_tfidf = vectorizer.fit_transform(X_train)
 X_test_tfidf = vectorizer.transform(X_test)
 
@@ -32,6 +39,4 @@ print("Accuracy:", accuracy)
 
 print("\nClassification Report:\n", 
       classification_report(y_test, predictions))
-
-
 
