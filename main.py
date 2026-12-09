@@ -30,7 +30,14 @@ X_train_tfidf = vectorizer.fit_transform(X_train)
 X_test_tfidf = vectorizer.transform(X_test)
 
 # training
-model = LogisticRegression()
+model = LogisticRegression(
+    class_weight={
+        "Negative": 1.2,
+        "Neutral": 0.8,
+        "Positive": 1.0
+    },
+    max_iter=1000
+)
 model.fit(X_train_tfidf, y_train)
 
 # testing
@@ -43,4 +50,3 @@ print("================" \
 
 print("Classification Report:\n", 
     classification_report(y_test, predictions))
-
