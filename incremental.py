@@ -12,7 +12,7 @@ def clean(text):
 
 def run_incremental(df):
     pipe = joblib.load("sentiment_model.pkl")
-    vec = pipe.named_steps["tfidfvectorizer"]
+    vec = pipe.named_steps["encoder"]
     clf = pipe.named_steps["sgdclassifier"]
 
     # 1. add the new upload to MySQL, skipping cids already in the table
@@ -25,7 +25,7 @@ def run_incremental(df):
     existing = pd.read_sql("SELECT cid FROM comments", engine)["cid"]
     df = df[~df["cid"].isin(existing)]
 
-    df = df.assign(trained=0, is_test=0)
+    df = df.assign(trained=0, is_test=0, source="incremental")
     if not df.empty:
         df.to_sql("comments", engine, if_exists="append", index=False)
 

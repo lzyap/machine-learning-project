@@ -1,4 +1,8 @@
 import os
+import shutil
+import encoder
+import re
+from datetime import datetime
 import joblib
 import pandas as pd
 import streamlit as st
@@ -7,51 +11,101 @@ from db import engine
 from initial import run_initial, clean
 from incremental import run_incremental
 
-COMMENTS_TABLE = "comments"
-st.title("Comment Sentiment")
 
-# Streamlit's memory between reruns
-if "key" not in st.session_state:
-    st.session_state.key = 0
-if "result" not in st.session_state:
-    st.session_state.result = None
+def log(line):
+    line = f"{datetime.now():%Y-%m-%d %H:%M} | {line}"
+    with open("upload_log.txt", "a") as f:
+        f.write(line + "\n")
+    st.success(line)
 
-# reset button
-if st.sidebar.button("Reset database and model"):
+def show_progress(label):
+    bar = st.progress(0, text=label)
+    encoder.progress = lambda done, total: bar.progress(done / total, text=f"{label}: {done}/{total} comments")
+    return bar
+
+st.title("Comment Sentiment Analysis")
+
+# reset only the incremental part: delete those rows and go back to the saved initial model
+if st.sidebar.button("Reset incremental uploads"):
     with engine.begin() as conn:
-        conn.execute(text(f"TRUNCATE TABLE {COMMENTS_TABLE}"))
-    if os.path.exists("sentiment_model.pkl"):
-        os.remove("sentiment_model.pkl")
-    st.session_state.result = None
-    st.rerun()
+        conn.execute(text("DELETE FROM comments WHERE source = 'incremental'"))
+    if os.path.exists("initial_model.pkl"):
+        shutil.copy("initial_model.pkl", "sentiment_model.pkl")
+    log("RESET incremental uploads")
 
-# first upload = no test rows yet
-with engine.connect() as conn:
-    first_time = conn.execute(text(f"SELECT COUNT(*) FROM {COMMENTS_TABLE} WHERE is_test = 1")).scalar() == 0
+has_model = os.path.exists("sentiment_model.pkl")
 
-tab1, tab2 = st.tabs(["Upload CSV", "Single comment"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["Initial", "Incremental", "Test comment", "History", "Charts"])
 
 with tab1:
-    # new key = fresh empty uploader
-    file = st.file_uploader("CSV file", type="csv", key=st.session_state.key)
+    if has_model:
+        st.warning("Uploading a new initial dataset replaces everything, including all incremental uploads.")
+    file = st.file_uploader("Initial CSV file", type="csv", key="initial")
 
-    if file is not None and st.button("Process"):
+    if file is not None and st.button("Process initial"):
         df = pd.read_csv(file)
-        st.session_state.result = run_initial(df) if first_time else run_incremental(df)
-        st.session_state.key += 1
-        st.rerun()
-
-    # stats stay until the next upload finishes
-    r = st.session_state.result
-    if r:
-        st.write(f"Rows added: {r['rows']}")
-        st.write(f"Trained on: {r['trained_on']}")
-        st.write(f"Accuracy: {r['accuracy']:.2f}%")
+        bar = show_progress("Initial upload")
+        r = run_initial(df)
+        bar.empty()
+        encoder.progress = None
+        if os.path.exists("upload_log.txt"):
+            os.remove("upload_log.txt")  # new initial upload = fresh log
+        log(f"INITIAL | file rows {len(df)} | added {r['rows']} | trained on {r['trained_on']} "
+            f"| test set {r['test_rows']} | accuracy {r['accuracy']:.2f}%")
 
 with tab2:
-    if os.path.exists("sentiment_model.pkl"):
+    if not has_model:
+        st.info("Upload an initial dataset first.")
+    else:
+        file = st.file_uploader("Incremental CSV file", type="csv", key="incremental")
+
+        if file is not None and st.button("Process incremental"):
+            df = pd.read_csv(file)
+            bar = show_progress("Incremental upload")
+            r = run_incremental(df)
+            bar.empty()
+            encoder.progress = None
+            log(f"INCREMENTAL | file rows {len(df)} | added {r['rows']} | trained on {r['trained_on']} "
+                f"| accuracy {r['accuracy']:.2f}%")
+
+with tab3:
+    if has_model:
         comment = st.text_area("Enter a comment")
         if st.button("Analyze") and comment.strip():
             pipe = joblib.load("sentiment_model.pkl")
             probs = pipe.predict_proba([clean(comment)])[0]
             st.write(f"**{pipe.classes_[probs.argmax()]}** ({probs.max() * 100:.2f}%)")
+
+with tab4:
+    if os.path.exists("upload_log.txt"):
+        with open("upload_log.txt") as f:
+            st.text("\n".join(reversed(f.read().splitlines())))  # newest first
+    else:
+        st.info("Nothing logged yet.")
+
+with tab5:
+    st.subheader("Charts")
+
+    st.caption("Labeled comments per class")
+    counts = pd.read_sql(
+        "SELECT sentiment, COUNT(*) AS comments FROM comments "
+        "WHERE sentiment IS NOT NULL GROUP BY sentiment",
+        engine,
+    )
+    if counts.empty:
+        st.info("No labeled comments yet.")
+    else:
+        st.bar_chart(counts, x="sentiment", y="comments")
+
+    st.caption("Accuracy after each upload")
+    accs = []
+    if os.path.exists("upload_log.txt"):
+        with open("upload_log.txt") as f:
+            for line in f:
+                m = re.search(r"accuracy ([\d.]+)%", line)
+                if m:
+                    accs.append(float(m.group(1)))
+    if len(accs) < 2:
+        st.info("Needs at least 2 uploads to draw a line.")
+    else:
+        st.line_chart(pd.DataFrame({"upload": range(1, len(accs) + 1), "accuracy": accs}), x="upload", y="accuracy")
