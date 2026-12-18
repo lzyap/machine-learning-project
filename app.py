@@ -1,111 +1,105 @@
 import os
-import shutil
-import encoder
 import re
-from datetime import datetime
+import time
 import joblib
 import pandas as pd
 import streamlit as st
-from sqlalchemy import text
 from db import engine
-from initial import run_initial, clean
-from incremental import run_incremental
+from initial import clean
+from sync_company import sync
 
 
-def log(line):
-    line = f"{datetime.now():%Y-%m-%d %H:%M} | {line}"
-    with open("upload_log.txt", "a") as f:
-        f.write(line + "\n")
-    st.success(line)
+def read_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return f.read().splitlines()
 
-def show_progress(label):
-    bar = st.progress(0, text=label)
-    encoder.progress = lambda done, total: bar.progress(done / total, text=f"{label}: {done}/{total} comments")
-    return bar
+
+def training_running():
+    # the log is written every few minutes while training runs
+    lines = read_lines("train_log.txt")
+    recent = bool(lines) and time.time() - os.path.getmtime("train_log.txt") < 900
+    return recent and "DONE" not in lines[-1]
+
+
+@st.cache_data(ttl=3600)  # counting 10 million rows is slow, so the result is kept for an hour
+def label_counts():
+    return pd.read_sql("SELECT sentiment, COUNT(*) AS comments FROM page_post_comments GROUP BY sentiment", engine)
+
 
 st.title("Comment Sentiment Analysis")
 
-# reset only the incremental part: delete those rows and go back to the saved initial model
-if st.sidebar.button("Reset incremental uploads"):
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM comments WHERE source = 'incremental'"))
-    if os.path.exists("initial_model.pkl"):
-        shutil.copy("initial_model.pkl", "sentiment_model.pkl")
-    log("RESET incremental uploads")
-
-has_model = os.path.exists("sentiment_model.pkl")
-
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["Initial", "Incremental", "Test comment", "History", "Charts"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["Sync", "Training", "Try a comment", "Charts", "History"])
 
 with tab1:
-    if has_model:
-        st.warning("Uploading a new initial dataset replaces everything, including all incremental uploads.")
-    file = st.file_uploader("Initial CSV file", type="csv", key="initial")
+    st.write("Copies the company table page_post_comments into your MySQL, 10,000 rows per batch. "
+             "The first time it copies everything. After that it copies only the new rows (found by inserted_at). "
+             "If it stops, click again and it continues.")
+    running = training_running()
+    if running:
+        st.warning("Training is running, so syncing is switched off. New rows would change the table under it.")
+    max_rows = st.number_input("Max rows (0 = all)", min_value=0, value=0, step=10000)
 
-    if file is not None and st.button("Process initial"):
-        df = pd.read_csv(file)
-        bar = show_progress("Initial upload")
-        r = run_initial(df)
+    if st.button("Sync from company database", disabled=running):
+        bar = st.progress(0, text="Syncing")
+        n = sync(
+            int(max_rows) or None,
+            lambda done, total: bar.progress(min(done / total, 1.0), text=f"Syncing: {done:,} of {total:,} rows"),
+        )
         bar.empty()
-        encoder.progress = None
-        if os.path.exists("upload_log.txt"):
-            os.remove("upload_log.txt")  # new initial upload = fresh log
-        log(f"INITIAL | file rows {len(df)} | added {r['rows']} | trained on {r['trained_on']} "
-            f"| test set {r['test_rows']} | accuracy {r['accuracy']:.2f}%")
+        st.success(f"Done: {n:,} rows in the local table")
 
 with tab2:
-    if not has_model:
-        st.info("Upload an initial dataset first.")
+    st.write("Training runs in the terminal (train_local.py). This tab only shows how far it is.")
+    lines = read_lines("train_log.txt")
+    batch_lines = [l for l in lines if re.search(r"[\d,]+ of [\d,]+ trained", l)]
+    if not batch_lines:
+        st.info("No training yet.")
     else:
-        file = st.file_uploader("Incremental CSV file", type="csv", key="incremental")
+        last = batch_lines[-1]
+        done, total = (int(x.replace(",", "")) for x in re.search(r"([\d,]+) of ([\d,]+) trained", last).groups())
+        st.progress(done / total, text=f"{done:,} of {total:,} comments trained ({done / total * 100:.1f}%)")
 
-        if file is not None and st.button("Process incremental"):
-            df = pd.read_csv(file)
-            bar = show_progress("Incremental upload")
-            r = run_incremental(df)
-            bar.empty()
-            encoder.progress = None
-            log(f"INCREMENTAL | file rows {len(df)} | added {r['rows']} | trained on {r['trained_on']} "
-                f"| accuracy {r['accuracy']:.2f}%")
+        hours = re.search(r"about ([\d.]+) hours left", last)
+        acc_lines = [l for l in lines if "accuracy" in l]
+        acc = re.search(r"accuracy (?:now )?([\d.]+)%", acc_lines[-1]).group(1) + "%" if acc_lines else "-"
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Status", "Running" if training_running() else "Not running")
+        c2.metric("Hours left", hours.group(1) if hours else "-")
+        c3.metric("Accuracy", acc)
+        st.text("\n".join(lines[-5:]))
+    st.button("Refresh")
 
 with tab3:
-    if has_model:
+    if not os.path.exists("local_model.pkl"):
+        st.info("No model yet. Run train_local.py in the terminal.")
+    else:
         comment = st.text_area("Enter a comment")
         if st.button("Analyze") and comment.strip():
-            pipe = joblib.load("sentiment_model.pkl")
+            pipe = joblib.load("local_model.pkl")
             probs = pipe.predict_proba([clean(comment)])[0]
             st.write(f"**{pipe.classes_[probs.argmax()]}** ({probs.max() * 100:.2f}%)")
 
 with tab4:
-    if os.path.exists("upload_log.txt"):
-        with open("upload_log.txt") as f:
-            st.text("\n".join(reversed(f.read().splitlines())))  # newest first
+    st.caption("Comments per class (updated once an hour)")
+    st.bar_chart(label_counts(), x="sentiment", y="comments")
+
+    st.caption("Accuracy while training (checked every 10 batches)")
+    points = []
+    for line in read_lines("train_log.txt"):
+        m = re.search(r"([\d,]+) of [\d,]+ trained.*accuracy now ([\d.]+)%", line)
+        if m:
+            points.append({"trained": int(m.group(1).replace(",", "")), "accuracy": float(m.group(2))})
+    if len(points) < 2:
+        st.info("Needs at least 2 accuracy checks to draw a line.")
     else:
-        st.info("Nothing logged yet.")
+        st.line_chart(pd.DataFrame(points), x="trained", y="accuracy")
 
 with tab5:
-    st.subheader("Charts")
-
-    st.caption("Labeled comments per class")
-    counts = pd.read_sql(
-        "SELECT sentiment, COUNT(*) AS comments FROM comments "
-        "WHERE sentiment IS NOT NULL GROUP BY sentiment",
-        engine,
-    )
-    if counts.empty:
-        st.info("No labeled comments yet.")
+    which = st.radio("Log", ["Training", "Sync"], horizontal=True)
+    lines = read_lines("train_log.txt" if which == "Training" else "sync_log.txt")
+    if lines:
+        st.text("\n".join(reversed(lines[-300:])))  # newest first, last 300 lines
     else:
-        st.bar_chart(counts, x="sentiment", y="comments")
-
-    st.caption("Accuracy after each upload")
-    accs = []
-    if os.path.exists("upload_log.txt"):
-        with open("upload_log.txt") as f:
-            for line in f:
-                m = re.search(r"accuracy ([\d.]+)%", line)
-                if m:
-                    accs.append(float(m.group(1)))
-    if len(accs) < 2:
-        st.info("Needs at least 2 uploads to draw a line.")
-    else:
-        st.line_chart(pd.DataFrame({"upload": range(1, len(accs) + 1), "accuracy": accs}), x="upload", y="accuracy")
+        st.info("Nothing logged yet.")

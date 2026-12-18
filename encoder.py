@@ -14,7 +14,7 @@ class Encoder(BaseEstimator, TransformerMixin):
     def transform(self, X):
         global _model
         if _model is None:
-            _model = SentenceTransformer(ENCODER_NAME)
+            _model = SentenceTransformer(ENCODER_NAME, device="cpu")
         X = list(X)
         out = []
         for i in range(0, len(X), 1000):

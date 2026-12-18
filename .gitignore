@@ -4,3 +4,7 @@ __pycache__/
 *.env
 *.csv
 *.log
+*.json
+*.npy
+*.pkl
+*_log.txt
