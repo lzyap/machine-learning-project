@@ -28,9 +28,11 @@ def last_accuracy(log):
 
 
 def model_name(path):
-    log = "train_log.txt" if path == "local_model.pkl" else path.replace("model_", "train_log_").replace(".pkl", ".txt")
+    log = read_log("train_log.txt" if path == "local_model.pkl" else path.replace("model_", "train_log_").replace(".pkl", ".txt"))
+    trained = re.findall(r"([\d,]+) of [\d,]+ trained.*accuracy now", log)  # the model is only saved on these lines
     saved = time.strftime("%d %b %Y %H:%M", time.localtime(os.path.getmtime(path)))
-    return f"{'Current' if path == 'local_model.pkl' else 'Old'} model, saved {saved}, accuracy {last_accuracy(read_log(log))}"
+    return (f"{'Current' if path == 'local_model.pkl' else 'Old'} model, {saved}, "
+            f"trained on {trained[-1] if trained else '-'}, accuracy {last_accuracy(log)}")
 
 
 def button(label, disabled=False):
