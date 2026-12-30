@@ -1,4 +1,3 @@
-import hmac
 import os
 import re
 import time
@@ -68,17 +67,6 @@ def training():
 
 
 st.title("Comment Sentiment Analysis")
-
-if not st.session_state.get("logged_in"):
-    entered = st.text_input("Password", type="password")
-    if entered:
-        if hmac.compare_digest(entered.encode(), os.environ["APP_PASSWORD"].encode()):
-            st.session_state.logged_in = True
-            st.rerun()
-        time.sleep(2)  # slows down guessing
-        st.error("Wrong password")
-    st.stop()
-
 tab1, tab2, tab3 = st.tabs(["Training", "Try a comment", "Data"])
 
 with tab1:
