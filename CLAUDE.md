@@ -14,7 +14,7 @@ Labels TikTok comments Positive / Neutral / Negative. README.md has the diagram 
 
 ## Good to know
 - Encoding is the slow part: about 40 comments/sec. Encoded training rows are kept in `vectors/`; delete that folder if the encoder or `clean()` changes. Also delete it before retraining after a sync, because new rows shift the batches.
-- Accuracy is checked on about 112,000 fixed test rows after every part (`test_vectors.npy`). Delete that file if the encoder, `clean()` or the test rows change.
+- Accuracy is checked on about 112,000 fixed test rows after every part (`test_comments.pkl` and `test_vectors.npy`, frozen so scores stay comparable between runs, also after a sync). If the encoder or `clean()` changes, encode the same comments again.
 
 ## Rules
 - Never open or print `.env`.

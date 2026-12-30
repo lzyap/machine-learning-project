@@ -32,17 +32,19 @@ def save():
     os.replace("local_model.tmp", "local_model.pkl")
 
 
-# a fixed set of about 112,000 test rows, never trained on, encoded once and used to check the accuracy
-ev = pd.read_sql(
-    text("SELECT cid, message, sentiment FROM page_post_comments "
-         "WHERE is_test = 1 AND CRC32(CONCAT(cid, 'eval')) % 100 BETWEEN 7 AND 12 ORDER BY cid"),
-    engine,
-)
-ev = ev[ev["message"].str.strip() != ""].reset_index(drop=True)
-Xev = np.load("test_vectors.npy") if os.path.exists("test_vectors.npy") else []
-if len(Xev) != len(ev):  # the first time, or after a sync added test rows
+# 112,288 test comments, never trained on. Picked and encoded once, then the same ones are used in every run
+if os.path.exists("test_vectors.npy"):
+    ev, Xev = pd.read_pickle("test_comments.pkl"), np.load("test_vectors.npy")
+else:
+    ev = pd.read_sql(
+        text("SELECT cid, message, sentiment FROM page_post_comments "
+             "WHERE is_test = 1 AND CRC32(CONCAT(cid, 'eval')) % 100 BETWEEN 7 AND 12"),
+        engine,
+    )
+    ev = ev[ev["message"].str.strip() != ""].reset_index(drop=True)
     log(f"encoding {len(ev):,} test comments (about 50 minutes)")
     Xev = Encoder().transform(ev["message"].apply(clean))
+    ev.to_pickle("test_comments.pkl")
     np.save("test_vectors.npy", Xev)
 
 

@@ -68,7 +68,7 @@ Tested on 200,000 comments: 73.4% on the test rows (the old setup got 66.95%).
 | `encoder.py` | Turns a comment into numbers using an encoder |
 | `db.py` | The two database connections (mine and the company's) |
 
-Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_model.pkl`, `test_vectors.npy`
+Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_model.pkl`, `test_comments.pkl` and `test_vectors.npy` (the test comments, the same ones in every run)
 
 ## How to run
 
