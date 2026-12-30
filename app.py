@@ -22,6 +22,17 @@ def show_log(log):
         st.text("\n".join(log.splitlines()[:-301:-1]) or "Nothing logged yet.")
 
 
+def last_accuracy(log):
+    found = re.findall(r"accuracy (?:now )?([\d.]+)%", log)
+    return found[-1] + "%" if found else "-"
+
+
+def model_name(path):
+    log = "train_log.txt" if path == "local_model.pkl" else path.replace("model_", "train_log_").replace(".pkl", ".txt")
+    saved = time.strftime("%d %b %Y %H:%M", time.localtime(os.path.getmtime(path)))
+    return f"{'Current' if path == 'local_model.pkl' else 'Old'} model, saved {saved}, accuracy {last_accuracy(read_log(log))}"
+
+
 def button(label, disabled=False):
     # greyed out with a spinner from the click until the work sets busy back to None, so it can't be pressed twice
     busy = st.session_state.get("busy")
@@ -62,12 +73,11 @@ def training():
     log = read_log("train_log.txt")
     batches = re.findall(r"([\d,]+) of ([\d,]+) trained.*about ([\d.]+) hours left", log)
     done, total, hours = batches[-1] if batches else ("0", "1", "-")
-    accuracies = re.findall(r"accuracy (?:now )?([\d.]+)%", log)
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Status", training_status())
     c2.metric("Hours left", hours)
-    c3.metric("Accuracy", accuracies[-1] + "%" if accuracies else "-")
+    c3.metric("Accuracy", last_accuracy(log))
     if batches:
         share = int(done.replace(",", "")) / int(total.replace(",", ""))
         st.progress(min(share, 1.0), text=f"{done} of {total} comments trained ({share * 100:.1f}%)")
@@ -99,20 +109,29 @@ with tab1:
         st.error("Training crashed. " + errors[-1])
 
 with tab2:
-    if not os.path.exists("local_model.pkl"):
-        st.info("No model yet. Run train_local.py in the terminal.")
+    models = [str(p) for p in [Path("local_model.pkl"), *sorted(Path("old_runs").glob("model_*.pkl"), reverse=True)] if p.exists()]
+    if not models:
+        st.info("No model yet. Press Start new training in the Training tab.")
     else:
+        picked = st.multiselect("Models to compare (up to 3)", models, default=models[:1], format_func=model_name, max_selections=3)
         comment = st.text_area("Enter a comment")
-        if button("Analyze"):
+        if button("Analyze", disabled=not picked):
             try:
                 if comment.strip():
-                    model = joblib.load("local_model.pkl")
-                    st.session_state.scores = sorted(zip(model.predict_proba([clean(comment)])[0], model.classes_), reverse=True)
+                    results = []
+                    for path in picked:
+                        model = joblib.load(path)
+                        scores = sorted(zip(model.predict_proba([clean(comment)])[0], model.classes_), reverse=True)
+                        results.append((model_name(path), scores))
+                    st.session_state.results = results
             finally:
                 st.session_state.busy = None
             st.rerun()
-        for p, label in st.session_state.get("scores", []):
-            st.progress(float(p), text=f"{label}: {p * 100:.1f}%")
+        results = st.session_state.get("results", [])
+        for col, (name, scores) in zip(st.columns(len(results) or 1), results):
+            col.markdown(f"**{name}**")
+            for p, label in scores:
+                col.progress(float(p), text=f"{label}: {p * 100:.1f}%")
 
 with tab3:
     for col, row in zip(st.columns(3), label_counts().itertuples()):
