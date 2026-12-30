@@ -91,7 +91,7 @@ Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_mo
 2. **Get new data** (optional, over an hour): press Sync in the app's Data tab. It's locked until the last training is done. Afterwards delete `test_vectors.npy` and `vectors/`, because the rows changed. They get encoded again, which takes about 3 days.
 3. **Train:** For a new run, first rename the current model (`mv local_model.pkl old_model.pkl`), otherwise it continues that one. Move the old `train_log.txt` to `archive/` too, so the app only shows the new run. Then run: train_local.py
 4. **Watch:** Use the app's Training tab to watch the progress.
-5. **App:** Run: streamlit run app.py
+5. **App:** Run: streamlit run app.py. Log in with the `APP_PASSWORD` from `.env`. To open it on a phone, also run `ngrok http 8501` and use its link.
 
 ### Stop and continue
 
