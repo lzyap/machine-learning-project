@@ -1,3 +1,4 @@
+import shutil
 import time
 import zlib
 from datetime import datetime
@@ -74,6 +75,7 @@ def read_company(query, params=None):
 def sync():
     """Copies every labeled comment, every time, so changed labels are picked up too. Takes over an hour."""
     log("STARTING")
+    shutil.rmtree("vectors", ignore_errors=True)  # new rows shift the batches, so the encoded ones wouldn't match anymore
     with engine.begin() as conn:
         conn.execute(text(CREATE))
     total = int(read_company(f"SELECT COUNT(*) AS n FROM page_post_comments WHERE {LABELED}")["n"].iloc[0])

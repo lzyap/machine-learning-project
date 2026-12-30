@@ -14,9 +14,10 @@ from db import engine
 from encoder import Encoder, TwoModels, clean
 
 PARTS = 50  # the train rows are read in 50 random parts, about 185,000 rows each
+NET_PARTS = 5  # only the first 5 parts (about 930,000 rows) are encoded for the neural net, encoding is the slow part
 BATCH = 10000
-EXTRA_PASSES = 5  # the neural net sees all the encoded rows this many more times
-TOTAL_TRAIN = 9_262_330  # train rows that aren't blank, only used for the "hours left" estimate
+EXTRA_PASSES = 5  # the neural net sees the encoded rows this many more times
+TOTAL_TRAIN = 9_262_330  # train rows that aren't blank, only used for the progress in the log
 CLASSES = ["Negative", "Neutral", "Positive"]
 
 
@@ -93,18 +94,20 @@ for part in range(model.step, PARTS):
         comments = rows["message"].apply(clean)
         letters[-1].partial_fit(letters[0].transform(comments), rows["sentiment"], classes=CLASSES)
 
-        path = f"vectors/{part:02d}_{i:06d}.npz"
-        encoded = os.path.exists(path)
-        if not encoded:  # encoded comments are kept, so stopping or retraining never encodes them twice
-            np.savez("vectors/tmp.npz", X=Encoder().transform(comments).astype(np.float16), y=rows["sentiment"].to_numpy(str))
-            os.replace("vectors/tmp.npz", path)
-        train_net(path)
+        note = "letters only"
+        if part < NET_PARTS:
+            path = f"vectors/{part:02d}_{i:06d}.npz"
+            note = "already encoded"
+            if not os.path.exists(path):  # encoded comments are kept, so stopping or retraining never encodes them twice
+                np.savez("vectors/tmp.npz", X=Encoder().transform(comments).astype(np.float16), y=rows["sentiment"].to_numpy(str))
+                os.replace("vectors/tmp.npz", path)
+                speed = len(rows) / (time.time() - t)
+                note = f"{speed:.0f} comments/sec"
+            train_net(path)
 
         model.trained += len(rows)
-        if not encoded:
-            speed = len(rows) / (time.time() - t)
-        hours_left = max(TOTAL_TRAIN - model.trained, 0) / speed / 3600
-        line = (f"part {part + 1} of {PARTS} | {'already encoded' if encoded else f'{speed:.0f} comments/sec'} "
+        hours_left = max(TOTAL_TRAIN * NET_PARTS / PARTS - model.trained, 0) / speed / 3600 + (PARTS - part) / 60  # + a minute per part
+        line = (f"part {part + 1} of {PARTS} | {note} "
                 f"| {model.trained:,} of {TOTAL_TRAIN:,} trained | about {hours_left:.1f} hours left")
         if i + BATCH >= len(df):
             line += f" | accuracy now {accuracy():.2f}%"

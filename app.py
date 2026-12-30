@@ -72,14 +72,12 @@ def training_status():
     return "Done" if "DONE" in log.splitlines()[-1] else "Stopped"
 
 
-def start_training(new_run):
-    if new_run:  # keep the old model and log, otherwise training would continue from them
-        now = time.strftime("%Y-%m-%d_%H%M")
-        os.makedirs("old_runs", exist_ok=True)
-        for file in ("current_model.pkl", "train_log.txt"):
-            if os.path.exists(file):
-                os.replace(file, f"old_runs/model_{now}{Path(file).suffix}")
-    start("train_local")
+def reset_run():  # keeps the old model and log, but training won't continue from them
+    now = time.strftime("%Y-%m-%d_%H%M")
+    os.makedirs("old_runs", exist_ok=True)
+    for file in ("current_model.pkl", "train_log.txt"):
+        if os.path.exists(file):
+            os.replace(file, f"old_runs/model_{now}{Path(file).suffix}")
 
 
 @st.cache_data(ttl=3600)  # counting 10 million rows is slow, so the result is kept for an hour
@@ -134,9 +132,13 @@ with tab1:
             running("train_local", command="pkill")
             time.sleep(1)
         elif status != "Running" and not syncing:
-            start_training(new_run=status != "Stopped")
+            if status != "Stopped":
+                reset_run()
+            start("train_local")
 
     button(label, press, disabled=syncing)
+    # moves a paused run to old_runs/, so a new one can start and Sync is unlocked
+    button("Reset this run", lambda: status == "Stopped" and reset_run(), disabled=status != "Stopped")
     show_crash("train_local")
 
 with tab2:
@@ -168,7 +170,7 @@ with tab3:
     locked = training_status() in ("Running", "Stopped")
     syncing = running("sync_company")
     if locked:
-        st.caption("Sync is locked until this training run is done.")
+        st.caption("Sync is locked until this training run is done. To sync now, pause it and press Reset this run.")
     button("Sync new comments", lambda: locked or syncing or start("sync_company"), disabled=locked or syncing)
     show_crash("sync_company")
     sync_progress()
