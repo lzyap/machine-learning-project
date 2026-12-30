@@ -10,3 +10,4 @@ __pycache__/
 *_log.txt
 archive/
 vectors/
+train_output.txt

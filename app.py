@@ -1,5 +1,7 @@
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 import altair as alt
@@ -29,13 +31,24 @@ def button(label, disabled=False):
 
 
 def training_status():
+    if subprocess.run(["pgrep", "-f", r"python[0-9.]* train_local\.py$"], capture_output=True).returncode == 0:
+        return "Running"
     log = read_log("train_log.txt")
     if not log:
         return "Not started"
-    if "DONE" in log.splitlines()[-1]:
-        return "Done"
-    # a line is logged every few minutes, so 30 quiet minutes means it stopped
-    return "Running" if time.time() - os.path.getmtime("train_log.txt") < 1800 else "Stopped"
+    return "Done" if "DONE" in log.splitlines()[-1] else "Stopped"
+
+
+def start_training(new_run):
+    if new_run:  # keep the old model and log, otherwise training would continue from them
+        if os.path.exists("local_model.pkl"):
+            os.replace("local_model.pkl", "old_model.pkl")
+        if os.path.exists("train_log.txt"):
+            os.makedirs("archive", exist_ok=True)
+            os.replace("train_log.txt", f"archive/train_log_{time.strftime('%Y-%m-%d_%H%M')}.txt")
+    with open("train_output.txt", "w") as out:  # its own session, so closing the app doesn't stop it
+        subprocess.Popen([sys.executable, "train_local.py"], stdout=out, stderr=out, start_new_session=True)
+    time.sleep(1)
 
 
 @st.cache_data(ttl=3600)  # counting 10 million rows is slow, so the result is kept for an hour
@@ -71,6 +84,18 @@ tab1, tab2, tab3 = st.tabs(["Training", "Try a comment", "Data"])
 
 with tab1:
     training()
+    status = training_status()
+    new_run = status != "Stopped"
+    if button("Start new training" if new_run else "Continue training", disabled=status == "Running"):
+        try:
+            if status != "Running":
+                start_training(new_run)
+        finally:
+            st.session_state.busy = None
+        st.rerun()
+    errors = re.findall(r"^\S*Error: .*", read_log("train_output.txt"), re.M)
+    if errors and status != "Running":
+        st.error("Training crashed. " + errors[-1])
 
 with tab2:
     if not os.path.exists("local_model.pkl"):
