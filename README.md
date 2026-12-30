@@ -96,7 +96,7 @@ Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `current_
 
 ### Stop and continue
 
-To stop: `pkill -f train_local.py`. To continue: press Continue training in the app. It goes back to the start of the current part, but doesn't encode anything twice.
+To pause: press Pause training in the app. To continue: press Continue training. It goes back to the start of the current part, but doesn't encode anything twice.
 
 ## Next plans
 

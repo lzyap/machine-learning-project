@@ -43,8 +43,11 @@ def button(label, disabled=False):
     return busy == label
 
 
+TRAINING = r"python[0-9.]* train_local\.py$"  # how pgrep and pkill find the training
+
+
 def training_status():
-    if subprocess.run(["pgrep", "-f", r"python[0-9.]* train_local\.py$"], capture_output=True).returncode == 0:
+    if subprocess.run(["pgrep", "-f", TRAINING], capture_output=True).returncode == 0:
         return "Running"
     log = read_log("train_log.txt")
     if not log:
@@ -98,11 +101,17 @@ tab1, tab2, tab3 = st.tabs(["Training", "Try a comment", "Data"])
 with tab1:
     training()
     status = training_status()
-    new_run = status != "Stopped"
-    if button("Start new training" if new_run else "Continue training", disabled=status == "Running"):
+    label = {"Running": "Pause training", "Stopped": "Continue training"}.get(status, "Start new training")
+    busy = st.session_state.get("busy") or ""
+    if busy.endswith("training"):  # a click keeps its own label, even if the training stopped since the page was drawn
+        label = busy
+    if button(label):
         try:
-            if status != "Running":
-                start_training(new_run)
+            if label == "Pause training":
+                subprocess.run(["pkill", "-f", TRAINING])
+                time.sleep(1)
+            elif status != "Running":
+                start_training(new_run=status != "Stopped")
         finally:
             st.session_state.busy = None
         st.rerun()
