@@ -78,6 +78,7 @@ Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_mo
 2. Install:
    ```
    ./venv/bin/pip install -r requirements.txt
+   ./venv/bin/python -c "from sentence_transformers import SentenceTransformer as S; S('paraphrase-multilingual-mpnet-base-v2')"  # downloads the encoder once
    ```
 3. Copy `.env.example` to `.env` and fill it in.
 4. Copy the data: `./venv/bin/python sync_company.py`

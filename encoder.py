@@ -19,7 +19,8 @@ class Encoder(BaseEstimator, TransformerMixin):
     def transform(self, X):
         global _model
         if _model is None:
-            _model = SentenceTransformer(ENCODER_NAME, device="cpu")  # the installed torch doesn't support this GPU
+            # cpu: the installed torch doesn't support this GPU. local files: asking Hugging Face for updates gives 429 errors
+            _model = SentenceTransformer(ENCODER_NAME, device="cpu", local_files_only=True)
         return _model.encode(list(X), batch_size=64, normalize_embeddings=True, show_progress_bar=False)
 
 
