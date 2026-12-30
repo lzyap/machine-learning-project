@@ -1,5 +1,3 @@
-import json
-import os
 import time
 import zlib
 from datetime import datetime
@@ -8,9 +6,6 @@ from sqlalchemy import text
 from db import engine, company_engine
 
 BATCH = 10000
-MAX_ROWS = None  # only used when you run this file in the terminal. None = everything, 20000 = short test
-TOTAL = 9_955_201  # labeled rows in the first copy, only used for the "hours left" estimate
-SAFETY_DAYS = 7  # a refresh starts 7 days before our newest row, in case some rows arrived late
 LABELED = "sentiment IN ('Positive','Neutral','Negative') AND message IS NOT NULL"
 
 # every column of the company table, in the same order
@@ -21,7 +16,7 @@ COLS = ["cid", "pid", "upid", "uid", "username", "page_type", "message", "source
 # same columns and types as the company table.
 # Not copied, because MySQL doesn't have them: SHARD KEY, SORT KEY, FULLTEXT USING VERSION 2.
 # pid and upid are shorter, because MySQL can't use varchar(2083) in a primary key.
-# trained and is_test are our own columns.
+# is_test is our own column.
 CREATE = """
 CREATE TABLE IF NOT EXISTS page_post_comments (
     cid varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
@@ -41,7 +36,6 @@ CREATE TABLE IF NOT EXISTS page_post_comments (
     created_timestamp datetime DEFAULT NULL,
     updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
     inserted_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    trained tinyint NOT NULL DEFAULT 0,
     is_test tinyint NOT NULL DEFAULT 0,
     PRIMARY KEY (cid, pid, upid),
     KEY index_sentiment_status (sentiment, sentiment_by),
@@ -51,8 +45,7 @@ CREATE TABLE IF NOT EXISTS page_post_comments (
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci
 """
 
-# new rows are inserted, rows that already exist are updated.
-# trained and is_test are never updated, so a re-sync keeps them.
+# new rows are inserted, rows that already exist are updated (is_test always stays the same)
 UPSERT = text(
     f"INSERT INTO page_post_comments ({', '.join(COLS)}, is_test) "
     f"VALUES ({', '.join(':' + c for c in COLS)}, :is_test) "
@@ -67,26 +60,10 @@ def log(line):
         f.write(line + "\n")
 
 
-def save(cp):
-    with open("sync_checkpoint.tmp", "w") as f:
-        json.dump(cp, f)
-    os.replace("sync_checkpoint.tmp", "sync_checkpoint.json")  # a crash can't leave a half-written file
-
-
-def read_batch(last_cid, since=None):
-    """since = None: all labeled rows. since = a time: only rows inserted at or after that time."""
-    filter_since = "AND inserted_at >= :s " if since else ""
-    params = {"c": last_cid}
-    if since:
-        params["s"] = since
+def read_company(query, params=None):
     for attempt in range(1, 31):  # their server sometimes drops the connection, so retry
         try:
-            return pd.read_sql(
-                text(f"SELECT {', '.join(COLS)} FROM page_post_comments WHERE {LABELED} "
-                     f"{filter_since}AND cid >= :c ORDER BY cid LIMIT {BATCH}"),
-                company_engine,
-                params=params,
-            )
+            return pd.read_sql(text(query), company_engine, params=params)
         except Exception as e:
             log(f"READ FAILED (try {attempt} of 30): {str(e)[:150]}")
             company_engine.dispose()
@@ -94,81 +71,35 @@ def read_batch(last_cid, since=None):
     raise RuntimeError("could not read from the company database")
 
 
-def upsert_batch(df):
-    df = df.assign(is_test=df["cid"].apply(lambda c: int(zlib.crc32(c.encode()) % 5 == 0)))
-    df = df.astype(object).where(df.notna(), None)  # NaN/NaT -> NULL
-    with engine.begin() as conn:
-        conn.execute(UPSERT, df.to_dict("records"))
-
-
-def sync(max_rows=None, progress=None):
-    """First time: copies the whole table (and continues where it stopped if interrupted).
-    After the first copy is finished: copies only the new rows, found by inserted_at.
-    Returns the number of rows in the local table."""
+def sync(progress=None):
+    """Copies every labeled comment, every time, so changed labels are picked up too. Takes over an hour."""
+    log("STARTING")
     with engine.begin() as conn:
         conn.execute(text(CREATE))
+    total = int(read_company(f"SELECT COUNT(*) AS n FROM page_post_comments WHERE {LABELED}")["n"].iloc[0])
 
-    cp = {"last_cid": "", "batch": 0, "copied": 0}
-    if os.path.exists("sync_checkpoint.json"):
-        with open("sync_checkpoint.json") as f:
-            cp = json.load(f)
-    refresh = cp.get("done", False)
-
-    if refresh:
-        # start 7 days before the newest row we already have
-        newest = pd.read_sql(text("SELECT MAX(inserted_at) AS t FROM page_post_comments"), engine)["t"].iloc[0]
-        if pd.isna(newest):
-            raise RuntimeError("the local table is empty, delete sync_checkpoint.json and sync again")
-        since = (newest - pd.Timedelta(days=SAFETY_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
-        count = int(pd.read_sql(
-            text(f"SELECT COUNT(*) AS n FROM page_post_comments WHERE {LABELED} AND inserted_at >= :s"),
-            company_engine, params={"s": since},
-        )["n"].iloc[0])
-        cp = {"last_cid": "", "batch": 0, "copied": 0}  # a refresh is short, so it always starts from the first cid
-        limit = max_rows or count
-        log(f"REFRESH: copying rows inserted since {since} ({count:,} rows)")
-    else:
-        since = None
-        limit = max_rows or TOTAL
-        log(f"RESUMING after batch {cp['batch']}" if cp["batch"] else "STARTING a new copy")
-
-    start, copied_now, finished = time.time(), 0, False
+    last_cid, copied, start = "", 0, time.time()
     while True:
-        t = time.time()
-        df = read_batch(cp["last_cid"], since)
+        # >= and not >, because a few comments share a cid. The ones read twice are just updated
+        df = read_company(f"SELECT {', '.join(COLS)} FROM page_post_comments WHERE {LABELED} "
+                          f"AND cid >= :c ORDER BY cid LIMIT {BATCH}", {"c": last_cid})
         if df.empty:
-            finished = True
             break
-        upsert_batch(df)
+        df["is_test"] = df["cid"].apply(lambda c: int(zlib.crc32(c.encode()) % 5 == 0))
+        rows = df.astype(object).where(df.notna(), None)  # NaN/NaT -> NULL
+        with engine.begin() as conn:
+            conn.execute(UPSERT, rows.to_dict("records"))
 
-        cp["last_cid"] = df["cid"].iloc[-1]
-        cp["batch"] += 1
-        cp["copied"] += len(df)
-        copied_now += len(df)
-        if not refresh:
-            save(cp)
-
-        hours_left = max(limit - cp["copied"], 0) * (time.time() - start) / copied_now / 3600
-        log(f"batch {cp['batch']} | {len(df)} rows | {len(df) / (time.time() - t):.0f} rows/sec "
-            f"| {cp['copied']:,} of {limit:,} copied | about {hours_left:.1f} hours left")
+        last_cid = df["cid"].iloc[-1]
+        copied += len(df)
+        hours_left = max(total - copied, 0) * (time.time() - start) / copied / 3600
+        log(f"{copied:,} of {total:,} copied | about {hours_left:.1f} hours left")
         if progress:
-            progress(cp["copied"], limit)
-
+            progress(copied, total)
         if len(df) < BATCH:
-            finished = True
             break
-        if max_rows and cp["copied"] >= max_rows:
-            break
-
-    if finished and not refresh:
-        cp["done"] = True  # from now on, a sync only copies new rows
-        save(cp)
-
-    with engine.connect() as conn:
-        n = conn.execute(text("SELECT COUNT(*) FROM page_post_comments")).scalar()
-    log(f"DONE | {n:,} rows in the local table")
-    return n
+    log("DONE")
 
 
 if __name__ == "__main__":
-    sync(MAX_ROWS)
+    sync()

@@ -1,0 +1,22 @@
+# Comment sentiment classifier
+
+Labels TikTok comments Positive / Neutral / Negative. README.md has the diagram and run steps.
+
+## Current flow
+- `sync_company.py`: copies the whole company table -> local MySQL every time (over an hour). The app only allows it when the train log ends with DONE. Only ever read from the company database.
+- `train_local.py`: averages two models: encoder + neural net, and hashed letters + SGD, both on all rows. Trains on everything except about 120,000 `is_test = 1` rows, in 50 random parts, saves to and resumes from `local_model.pkl`, so rename that file before a new run. About 3 days (estimate).
+- `local_model.pkl` needs the class names in `encoder.py`, so don't rename them.
+- `app.py`: Streamlit app. `encoder.py`: frozen `paraphrase-multilingual-mpnet-base-v2` (768 numbers, CPU). `db.py`: both connections.
+- `clean()` lives in `encoder.py`. Training and the app must use the same one. `~/Code/lark_api` imports it too (and reads `local_model.pkl`, `train_log.txt`, `sync_log.txt` and `.env`).
+
+## Old flow, in archive/ (git-ignored)
+`main.py`, `confidence_prediction.py`, `initial.py` (the old full version), `incremental.py`, `watch_folder.py`, `old_app.py`, the notebooks, the CSVs, `sentiment_model.pkl`, `initial_model.pkl`, `vectors.npy`.
+
+## Good to know
+- Encoding is the slow part: about 40 comments/sec. Encoded training rows are kept in `vectors/`; delete that folder if the encoder or `clean()` changes. Also delete it before retraining after a sync, because new rows shift the batches.
+- Accuracy is checked on about 112,000 fixed test rows after every part (`test_vectors.npy`). Delete that file if the encoder, `clean()` or the test rows change.
+
+## Rules
+- Never open or print `.env`.
+- Wrong ChatGPT labels are an accepted limit. Don't suggest relabeling.
+- Keep changes small and simple. Pitch model changes before making them.

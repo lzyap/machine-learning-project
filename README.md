@@ -6,7 +6,7 @@ Reads TikTok comments. Says **Positive**, **Neutral** or **Negative**.
 
 - Data: the company table `page_post_comments`.
 - 9,955,201 labeled comments. I copy them to my own local MySQL.
-- Model: an encoder + a classifier.
+- Model: an encoder + a neural net, averaged with a letter model.
 - A Streamlit app shows the progress and tries a comment.
 
 ## Diagram
@@ -18,58 +18,57 @@ Reads TikTok comments. Says **Positive**, **Neutral** or **Negative**.
           v
  MY LOCAL MYSQL: sentiment_db.page_post_comments
  +----------------------+----------------------+
- | 80%  is_test = 0     | 20%  is_test = 1     |
- | for learning         | for checking         |
+ | 99%  for learning    | 1%  for checking     |
  +-----------+----------+-----------+----------+
              |                      |
-             |  train_local.py      |  20,000 sample rows
-             v                      v  used for testing
- encoder: comment -> 768 numbers    |  instead of full 20%
+             |  train_local.py      |  about 112,000 rows
+             v                      v
+ encoder: comment -> 768 numbers    |
              |                      |
              v                      v
-     classifier learns        classifier is checked
+     both models learn        both models are checked
      (partial_fit)            (accuracy in the log)
              |
              v
 stores in local_model.pkl  --->  app.py  "Try a comment"
 ```
 
-One training batch:
+One training part:
 
 ```
-read 10,000 rows -> clean -> encode -> learn -> save -> log
+read about 185,000 rows -> clean -> (10,000 at a time: train letters -> encode -> train neural net -> log) -> save
 ```
 
 ## How it works
 
-1. **Sync:** `sync_company.py` copies the company table into my MySQL. It reads 10,000 rows at a time. It never writes to the company database.
-2. **Split:** A formula on `cid` marks 20% of rows as `is_test = 1`. The same rows are always test rows.
-3. **Train:** `train_local.py` reads the `is_test = 0` rows in `cid` order. Each batch: clean, encode, learn. Then it saves the model and a checkpoint.
-4. **Check:** It keeps 20,000 test rows. Every 10 batches it logs the accuracy.
+1. **Sync:** `sync_company.py` copies the whole company table into my MySQL, 10,000 rows at a time. Rows I already have are updated, so changed labels are picked up too. It never writes to the company database.
+2. **Split:** A formula on `cid` marks 20% of rows as `is_test = 1`. About 120,000 of those are kept for testing, always the same ones. The rest are trained on too.
+3. **Train:** `train_local.py` reads all the other rows in 50 random parts. Every comment trains both sides. Encoded comments are kept in `vectors/`, so they are never encoded twice.
+4. **Check:** It logs the accuracy on the test rows after every part (about every 1.3 hours) and at the end.
 5. **Use:** The app loads `local_model.pkl` and labels a comment you type.
 
 ### The model
 
+Two models vote, and the final answer is the average of both.
+
 | Part | Setting |
 | --- | --- |
-| Encoder | `paraphrase-multilingual-mpnet-base-v2` (768 numbers per comment) |
-| Classifier | `SGDClassifier`, `log_loss`, `alpha=0.0001`, `average=True` |
-| Class weights | Negative 1.53, Neutral 0.86, Positive 0.84 |
-| Learning | `partial_fit`, one pass, 10,000 rows per batch |
+| Encoder side | `paraphrase-multilingual-mpnet-base-v2` (768 numbers per comment) + a neural net, `MLPClassifier((256,))`, trained on all comments |
+| Letter side | `HashingVectorizer` (chunks of 1 to 4 letters or emojis) + `SGDClassifier`, `log_loss`, `alpha=0.000001`, trained on all comments |
 
-Settings that yielded the most accuracy
+Tested on 200,000 comments: 73.4% on the test rows (the old setup got 66.95%).
 
 ## Files
 
 | File | What it does |
 | --- | --- |
-| `app.py` | Streamlit app: Sync, Training, Try a comment, Charts, History |
-| `sync_company.py` | Copies company data to my local MySQL. Run again to copy only new rows |
+| `app.py` | Streamlit app: Training, Try a comment, Data |
+| `sync_company.py` | Copies all company data to my local MySQL (over an hour) |
 | `train_local.py` | Trains the model in batches. Can resume |
 | `encoder.py` | Turns a comment into numbers using an encoder |
 | `db.py` | The two database connections (mine and the company's) |
 
-Files made while running: `sync_checkpoint.json`, `sync_log.txt`, `train_checkpoint.json`, `train_log.txt`, `local_model.pkl`, `eval_vectors.npy`
+Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_model.pkl`, `test_vectors.npy`
 
 ## How to run
 
@@ -78,56 +77,27 @@ Files made while running: `sync_checkpoint.json`, `sync_log.txt`, `train_checkpo
 1. Make a virtual environment (`venv`).
 2. Install:
    ```
-   ./venv/bin/pip install pandas sqlalchemy pymysql python-dotenv scikit-learn sentence-transformers joblib numpy streamlit
+   ./venv/bin/pip install -r requirements.txt
    ```
-3. Make a `.env` file:
-   ```
-   DB_USER=...
-   DB_PASS=...
-   DB_HOST=...
-   DB_NAME=...
-   ADQLO_USER=...
-   ADQLO_PASS=...
-   ADQLO_HOST=...
-   ADQLO_PORT=...
-   ADQLO_NAME=...
-   ```
-4. Add to `.gitignore`: 
-   ```
-   venv/
-   __pycache__/
-   *.pyc
-   *.env
-   *.csv
-   *.log
-   *.json
-   *.npy
-   *.pkl
-   *_log.txt
-   ```
+3. Copy `.env.example` to `.env` and fill it in.
+4. Copy the data: `./venv/bin/python sync_company.py`
+
 ### Every time
 
 1. Start MySQL (after each WSL start):
    ```
    sudo service mysql start
    ```
-2. **Copy the data:** Use the app's Sync tab to copy data.
-3. **Train:** Run: train_local.py
+2. **Get new data** (optional, over an hour): press Sync in the app's Data tab. It's locked until the last training is done. Afterwards delete `test_vectors.npy` and `vectors/`, because the rows changed. They get encoded again, which takes about 3 days.
+3. **Train:** For a new run, first rename the current model (`mv local_model.pkl old_model.pkl`), otherwise it continues that one. Move the old `train_log.txt` to `archive/` too, so the app only shows the new run. Then run: train_local.py
 4. **Watch:** Use the app's Training tab to watch the progress.
 5. **App:** Run: streamlit run app.py
 
 ### Stop and continue
 
-Press Ctrl+C to stop, run train_local.py again to continue. It continues from the last batch.
-
-### Add new company data later
-
-After training is done, click Sync in the app. It copies only new rows (by `inserted_at`).
+Press Ctrl+C to stop, run train_local.py again to continue. It goes back to the start of the current part, but doesn't encode anything twice.
 
 ## Next plans
 
-1. **Train only new rows.** After a Sync, train on rows with `trained = 0`. Then set them to 1.
-2. **Clean up.** Move `clean()` into `encoder.py`. Delete the old CSV files.
-3. **Better accuracy.** Negative is weak: only 47% are correctly stated as negative.
-4. **Changed labels.** Sync might miss a label that changes on an old row unless if `updated_at` changes then.
-5. **Run on a schedule.** Find a way to combine cron and this current system.
+1. **Better accuracy.** Compare with the old model: 66.7% on the 112,288 test rows.
+2. **Faster retraining.** After a sync, encode only the new comments instead of all of them.

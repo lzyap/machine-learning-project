@@ -8,3 +8,5 @@ __pycache__/
 *.npy
 *.pkl
 *_log.txt
+archive/
+vectors/
