@@ -77,7 +77,6 @@ else:
 net, letters = model.sides[0][-1], model.sides[1]
 os.makedirs("vectors", exist_ok=True)
 
-start, done_before = time.time(), model.trained
 for part in range(model.step, PARTS):
     df = pd.read_sql(
         text("SELECT message, sentiment FROM page_post_comments "
@@ -100,8 +99,9 @@ for part in range(model.step, PARTS):
         train_net(path)
 
         model.trained += len(rows)
-        hours_left = max(TOTAL_TRAIN - model.trained, 0) * (time.time() - start) / (model.trained - done_before) / 3600
-        line = (f"part {part + 1} of {PARTS} | {len(rows) / (time.time() - t):.0f} comments/sec "
+        speed = len(rows) / (time.time() - t)
+        hours_left = max(TOTAL_TRAIN - model.trained, 0) / speed / 3600
+        line = (f"part {part + 1} of {PARTS} | {speed:.0f} comments/sec "
                 f"| {model.trained:,} of {TOTAL_TRAIN:,} trained | about {hours_left:.1f} hours left")
         if i + BATCH >= len(df):
             line += f" | accuracy now {accuracy():.2f}%"
