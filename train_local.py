@@ -76,6 +76,7 @@ else:
     log("STARTING a new run")
 net, letters = model.sides[0][-1], model.sides[1]
 os.makedirs("vectors", exist_ok=True)
+speed = 40  # comments/sec, only measured on batches that get encoded, the rest take seconds
 
 for part in range(model.step, PARTS):
     df = pd.read_sql(
@@ -93,15 +94,17 @@ for part in range(model.step, PARTS):
         letters[-1].partial_fit(letters[0].transform(comments), rows["sentiment"], classes=CLASSES)
 
         path = f"vectors/{part:02d}_{i:06d}.npz"
-        if not os.path.exists(path):  # encoded comments are kept, so stopping or retraining never encodes them twice
+        encoded = os.path.exists(path)
+        if not encoded:  # encoded comments are kept, so stopping or retraining never encodes them twice
             np.savez("vectors/tmp.npz", X=Encoder().transform(comments).astype(np.float16), y=rows["sentiment"].to_numpy(str))
             os.replace("vectors/tmp.npz", path)
         train_net(path)
 
         model.trained += len(rows)
-        speed = len(rows) / (time.time() - t)
+        if not encoded:
+            speed = len(rows) / (time.time() - t)
         hours_left = max(TOTAL_TRAIN - model.trained, 0) / speed / 3600
-        line = (f"part {part + 1} of {PARTS} | {speed:.0f} comments/sec "
+        line = (f"part {part + 1} of {PARTS} | {'already encoded' if encoded else f'{speed:.0f} comments/sec'} "
                 f"| {model.trained:,} of {TOTAL_TRAIN:,} trained | about {hours_left:.1f} hours left")
         if i + BATCH >= len(df):
             line += f" | accuracy now {accuracy():.2f}%"
