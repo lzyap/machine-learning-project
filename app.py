@@ -41,11 +41,12 @@ def training_status():
 
 def start_training(new_run):
     if new_run:  # keep the old model and log, otherwise training would continue from them
+        now = time.strftime("%Y-%m-%d_%H%M")
         if os.path.exists("local_model.pkl"):
-            os.replace("local_model.pkl", "old_model.pkl")
+            os.replace("local_model.pkl", f"old_model_{now}.pkl")
         if os.path.exists("train_log.txt"):
             os.makedirs("archive", exist_ok=True)
-            os.replace("train_log.txt", f"archive/train_log_{time.strftime('%Y-%m-%d_%H%M')}.txt")
+            os.replace("train_log.txt", f"archive/train_log_{now}.txt")
     with open("train_output.txt", "w") as out:  # its own session, so closing the app doesn't stop it
         subprocess.Popen([sys.executable, "train_local.py"], stdout=out, stderr=out, start_new_session=True)
     time.sleep(1)

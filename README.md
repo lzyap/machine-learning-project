@@ -89,7 +89,7 @@ Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_mo
    sudo service mysql start
    ```
 2. **Get new data** (optional, over an hour): press Sync in the app's Data tab. It's locked in the middle of a training run. Afterwards delete `vectors/` if it exists, because the rows changed. Everything gets encoded again, which takes about 3 days.
-3. **Train:** Press Start new training in the app's Training tab. It renames the current model to `old_model.pkl`, moves the old log to `archive/` and starts `train_local.py` in the background. You can close the browser tab, but keep a WSL terminal open.
+3. **Train:** Press Start new training in the app's Training tab. It renames the current model to `old_model_<date>_<time>.pkl`, moves the old log to `archive/` and starts `train_local.py` in the background. You can close the browser tab, but keep a WSL terminal open.
 4. **Watch:** Use the app's Training tab to watch the progress.
 5. **App:** Run: streamlit run app.py
 
