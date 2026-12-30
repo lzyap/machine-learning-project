@@ -10,7 +10,6 @@ import pandas as pd
 import streamlit as st
 from db import engine
 from encoder import clean
-from sync_company import sync
 
 
 def read_log(path):
@@ -35,19 +34,37 @@ def model_name(path):
             f"trained on {trained[-1] if trained else '-'}, accuracy {last_accuracy(log)}")
 
 
-def button(label, disabled=False):
-    # greyed out with a spinner from the click until the work sets busy back to None, so it can't be pressed twice
+def button(label, work, disabled=False):
+    # greyed out with a spinner from the click until the work is done, so it can't be pressed twice
     busy = st.session_state.get("busy")
     st.button(label, key=label, icon="spinner" if busy == label else None, disabled=disabled or bool(busy),
               on_click=lambda: st.session_state.update(busy=label))
-    return busy == label
+    if busy == label:
+        try:
+            work()
+        finally:
+            st.session_state.busy = None
+        st.rerun()
 
 
-TRAINING = r"python[0-9.]* train_local\.py$"  # how pgrep and pkill find the training
+def running(script, command="pgrep"):  # command="pkill" stops it
+    return subprocess.run([command, "-f", rf"python[0-9.]* {script}\.py$"], capture_output=True).returncode == 0
+
+
+def start(script):
+    with open(f"{script}_output.txt", "w") as out:  # its own session, so closing the app doesn't stop it
+        subprocess.Popen([sys.executable, f"{script}.py"], stdout=out, stderr=out, start_new_session=True)
+    time.sleep(1)
+
+
+def show_crash(script):
+    errors = re.findall(r"^\S*Error: .*", read_log(f"{script}_output.txt"), re.M)
+    if errors and not running(script):
+        st.error("It crashed. " + errors[-1])
 
 
 def training_status():
-    if subprocess.run(["pgrep", "-f", TRAINING], capture_output=True).returncode == 0:
+    if running("train_local"):
         return "Running"
     log = read_log("train_log.txt")
     if not log:
@@ -59,17 +76,14 @@ def start_training(new_run):
     if new_run:  # keep the old model and log, otherwise training would continue from them
         now = time.strftime("%Y-%m-%d_%H%M")
         os.makedirs("old_runs", exist_ok=True)
-        if os.path.exists("current_model.pkl"):
-            os.replace("current_model.pkl", f"old_runs/model_{now}.pkl")
-        if os.path.exists("train_log.txt"):
-            os.replace("train_log.txt", f"old_runs/model_{now}.txt")
-    with open("train_output.txt", "w") as out:  # its own session, so closing the app doesn't stop it
-        subprocess.Popen([sys.executable, "train_local.py"], stdout=out, stderr=out, start_new_session=True)
-    time.sleep(1)
+        for file in ("current_model.pkl", "train_log.txt"):
+            if os.path.exists(file):
+                os.replace(file, f"old_runs/model_{now}{Path(file).suffix}")
+    start("train_local")
 
 
 @st.cache_data(ttl=3600)  # counting 10 million rows is slow, so the result is kept for an hour
-def label_counts():
+def label_counts(syncs):  # a finished sync changes the argument, so the rows are counted again
     return pd.read_sql("SELECT sentiment, COUNT(*) AS n FROM page_post_comments GROUP BY sentiment", engine)
 
 
@@ -95,29 +109,35 @@ def training():
     show_log(log)
 
 
+@st.fragment(run_every=60)
+def sync_progress():
+    log = read_log("sync_log.txt")
+    if running("sync_company") and log:
+        st.caption(log.splitlines()[-1])
+    show_log(log)
+
+
 st.title("Comment Sentiment Analysis")
 tab1, tab2, tab3 = st.tabs(["Training", "Try a comment", "Data"])
 
 with tab1:
     training()
     status = training_status()
+    syncing = running("sync_company")
     label = {"Running": "Pause training", "Stopped": "Continue training"}.get(status, "Start new training")
     busy = st.session_state.get("busy") or ""
     if busy.endswith("training"):  # a click keeps its own label, even if the training stopped since the page was drawn
         label = busy
-    if button(label):
-        try:
-            if label == "Pause training":
-                subprocess.run(["pkill", "-f", TRAINING])
-                time.sleep(1)
-            elif status != "Running":
-                start_training(new_run=status != "Stopped")
-        finally:
-            st.session_state.busy = None
-        st.rerun()
-    errors = re.findall(r"^\S*Error: .*", read_log("train_output.txt"), re.M)
-    if errors and status != "Running":
-        st.error("Training crashed. " + errors[-1])
+
+    def press():
+        if label == "Pause training":
+            running("train_local", command="pkill")
+            time.sleep(1)
+        elif status != "Running" and not syncing:
+            start_training(new_run=status != "Stopped")
+
+    button(label, press, disabled=syncing)
+    show_crash("train_local")
 
 with tab2:
     models = [str(p) for p in [Path("current_model.pkl"), *sorted(Path("old_runs").glob("*.pkl"), reverse=True)] if p.exists()]
@@ -126,18 +146,15 @@ with tab2:
     else:
         picked = st.multiselect("Models to compare (up to 3)", models, default=models[:1], format_func=model_name, max_selections=3)
         comment = st.text_area("Enter a comment")
-        if button("Analyze", disabled=not picked):
-            try:
-                if comment.strip():
-                    results = []
-                    for path in picked:
-                        model = joblib.load(path)
-                        scores = sorted(zip(model.predict_proba([clean(comment)])[0], model.classes_), reverse=True)
-                        results.append((model_name(path), scores))
-                    st.session_state.results = results
-            finally:
-                st.session_state.busy = None
-            st.rerun()
+
+        def analyze():
+            st.session_state.results = []
+            for path in picked if comment.strip() else []:
+                model = joblib.load(path)
+                scores = sorted(zip(model.predict_proba([clean(comment)])[0], model.classes_), reverse=True)
+                st.session_state.results.append((model_name(path), scores))
+
+        button("Analyze", analyze, disabled=not picked)
         results = st.session_state.get("results", [])
         for col, (name, scores) in zip(st.columns(len(results) or 1), results):
             col.markdown(f"**{name}**")
@@ -145,19 +162,13 @@ with tab2:
                 col.progress(float(p), text=f"{label}: {p * 100:.1f}%")
 
 with tab3:
-    for col, row in zip(st.columns(3), label_counts().itertuples()):
+    for col, row in zip(st.columns(3), label_counts(read_log("sync_log.txt").count("DONE")).itertuples()):
         col.metric(row.sentiment, f"{row.n:,}")
-
     # new rows in the middle of a run would change the data under it
     locked = training_status() in ("Running", "Stopped")
+    syncing = running("sync_company")
     if locked:
         st.caption("Sync is locked until this training run is done.")
-    if button("Sync new comments", disabled=locked) and not locked:
-        try:
-            bar = st.progress(0, text="Syncing")
-            sync(progress=lambda done, total: bar.progress(min(done / total, 1.0), text=f"Syncing: {done:,} of {total:,} rows"))
-            label_counts.clear()
-        finally:
-            st.session_state.busy = None
-        st.rerun()
-    show_log(read_log("sync_log.txt"))
+    button("Sync new comments", lambda: locked or syncing or start("sync_company"), disabled=locked or syncing)
+    show_crash("sync_company")
+    sync_progress()

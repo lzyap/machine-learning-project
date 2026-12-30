@@ -71,7 +71,7 @@ def read_company(query, params=None):
     raise RuntimeError("could not read from the company database")
 
 
-def sync(progress=None):
+def sync():
     """Copies every labeled comment, every time, so changed labels are picked up too. Takes over an hour."""
     log("STARTING")
     with engine.begin() as conn:
@@ -94,8 +94,6 @@ def sync(progress=None):
         copied += len(df)
         hours_left = max(total - copied, 0) * (time.time() - start) / copied / 3600
         log(f"{copied:,} of {total:,} copied | about {hours_left:.1f} hours left")
-        if progress:
-            progress(copied, total)
         if len(df) < BATCH:
             break
     log("DONE")

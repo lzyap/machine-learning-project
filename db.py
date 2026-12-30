@@ -5,29 +5,13 @@ from sqlalchemy.engine import URL
 
 load_dotenv()
 
-engine = create_engine(
-    URL.create(
-        "mysql+pymysql",
-        username=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASS"),
-        host=os.getenv("DB_HOST"),
-        port=3306,
-        database=os.getenv("DB_NAME"),
-        query={"charset": "utf8mb4"},
-    )
-)
 
+def connect(name, **options):  # reads NAME_USER, NAME_PASS, ... from .env
+    env = lambda key: os.getenv(f"{name}_{key}")
+    url = URL.create("mysql+pymysql", env("USER"), env("PASS"), env("HOST"), int(env("PORT") or 3306), env("NAME"), {"charset": "utf8mb4"})
+    return create_engine(url, **options)
+
+
+engine = connect("DB")
 # the company server (only read from it, never write)
-company_engine = create_engine(
-    URL.create(
-        "mysql+pymysql",
-        username=os.getenv("ADQLO_USER"),
-        password=os.getenv("ADQLO_PASS"),
-        host=os.getenv("ADQLO_HOST"),
-        port=int(os.getenv("ADQLO_PORT", 3306)),
-        database=os.getenv("ADQLO_NAME"),
-        query={"charset": "utf8mb4"},
-    ),
-    pool_pre_ping=True,
-    connect_args={"connect_timeout": 30, "read_timeout": 120},
-)
+company_engine = connect("ADQLO", pool_pre_ping=True, connect_args={"connect_timeout": 30, "read_timeout": 120})

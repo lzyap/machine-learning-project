@@ -3,7 +3,7 @@
 Labels TikTok comments Positive / Neutral / Negative. README.md has the diagram and run steps.
 
 ## Current flow
-- `sync_company.py`: copies the whole company table -> local MySQL every time (over an hour). The app locks it in the middle of a training run. Only ever read from the company database.
+- `sync_company.py`: copies the whole company table -> local MySQL every time (over an hour). The app starts it in the background, like the training. The app locks it in the middle of a training run. Only ever read from the company database.
 - `train_local.py`: averages two models: encoder + neural net, and hashed letters + SGD, both on all rows. Trains on everything except about 120,000 `is_test = 1` rows, in 50 random parts, saves to and resumes from `current_model.pkl`, so that file is moved to `old_runs/` before a new run (the app's Start new training button does it). About 3 days (estimate).
 - `current_model.pkl` needs the class names in `encoder.py`, so don't rename them.
 - `app.py`: Streamlit app. `encoder.py`: frozen `paraphrase-multilingual-mpnet-base-v2` (768 numbers, CPU). `db.py`: both connections.

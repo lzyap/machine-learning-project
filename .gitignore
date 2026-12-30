@@ -11,4 +11,4 @@ __pycache__/
 archive/
 old_runs/
 vectors/
-train_output.txt
+*_output.txt
