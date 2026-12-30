@@ -11,7 +11,7 @@ def clean(text):
     return re.sub(r"([a-zA-Z])\1{2,}", r"\1\1", str(text))  # slayyyy -> slayy
 
 
-# local_model.pkl needs these two classes, so don't rename or move them
+# current_model.pkl needs these two classes, so don't rename or move them
 class Encoder(BaseEstimator, TransformerMixin):
     def fit(self, X, y=None):
         return self  # nothing to learn, the model is already trained

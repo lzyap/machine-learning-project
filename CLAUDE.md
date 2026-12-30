@@ -4,10 +4,10 @@ Labels TikTok comments Positive / Neutral / Negative. README.md has the diagram 
 
 ## Current flow
 - `sync_company.py`: copies the whole company table -> local MySQL every time (over an hour). The app locks it in the middle of a training run. Only ever read from the company database.
-- `train_local.py`: averages two models: encoder + neural net, and hashed letters + SGD, both on all rows. Trains on everything except about 120,000 `is_test = 1` rows, in 50 random parts, saves to and resumes from `local_model.pkl`, so that file is moved to `old_runs/` before a new run (the app's Start new training button does it). About 3 days (estimate).
-- `local_model.pkl` needs the class names in `encoder.py`, so don't rename them.
+- `train_local.py`: averages two models: encoder + neural net, and hashed letters + SGD, both on all rows. Trains on everything except about 120,000 `is_test = 1` rows, in 50 random parts, saves to and resumes from `current_model.pkl`, so that file is moved to `old_runs/` before a new run (the app's Start new training button does it). About 3 days (estimate).
+- `current_model.pkl` needs the class names in `encoder.py`, so don't rename them.
 - `app.py`: Streamlit app. `encoder.py`: frozen `paraphrase-multilingual-mpnet-base-v2` (768 numbers, CPU). `db.py`: both connections.
-- `clean()` lives in `encoder.py`. Training and the app must use the same one. `~/Code/lark_api` imports it too (and reads `local_model.pkl`, `train_log.txt`, `sync_log.txt` and `.env`).
+- `clean()` lives in `encoder.py`. Training and the app must use the same one. `~/Code/lark_api` imports it too (and reads `current_model.pkl`, `train_log.txt`, `sync_log.txt` and `.env`).
 
 ## Old flow, in archive/ (git-ignored)
 `main.py`, `confidence_prediction.py`, `initial.py` (the old full version), `incremental.py`, `watch_folder.py`, `old_app.py`, the notebooks, the CSVs, `sentiment_model.pkl`, `initial_model.pkl`, `vectors.npy`.

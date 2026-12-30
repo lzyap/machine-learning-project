@@ -30,7 +30,7 @@ Reads TikTok comments. Says **Positive**, **Neutral** or **Negative**.
      (partial_fit)            (accuracy in the log)
              |
              v
-stores in local_model.pkl  --->  app.py  "Try a comment"
+stores in current_model.pkl  --->  app.py  "Try a comment"
 ```
 
 One training part:
@@ -45,7 +45,7 @@ read about 185,000 rows -> clean -> (10,000 at a time: train letters -> encode -
 2. **Split:** A formula on `cid` marks 20% of rows as `is_test = 1`. About 120,000 of those are kept for testing, always the same ones. The rest are trained on too.
 3. **Train:** `train_local.py` reads all the other rows in 50 random parts. Every comment trains both sides. Encoded comments are kept in `vectors/`, so they are never encoded twice.
 4. **Check:** It logs the accuracy on the test rows after every part (about every 1.3 hours) and at the end.
-5. **Use:** The app loads `local_model.pkl` and labels a comment you type.
+5. **Use:** The app loads `current_model.pkl` and labels a comment you type.
 
 ### The model
 
@@ -68,7 +68,7 @@ Tested on 200,000 comments: 73.4% on the test rows (the old setup got 66.95%).
 | `encoder.py` | Turns a comment into numbers using an encoder |
 | `db.py` | The two database connections (mine and the company's) |
 
-Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_model.pkl`, `test_comments.pkl` and `test_vectors.npy` (the test comments, the same ones in every run)
+Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `current_model.pkl`, `test_comments.pkl` and `test_vectors.npy` (the test comments, the same ones in every run)
 
 ## How to run
 
@@ -90,7 +90,7 @@ Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `local_mo
    sudo service mysql start
    ```
 2. **Get new data** (optional, over an hour): press Sync in the app's Data tab. It's locked in the middle of a training run. Afterwards delete `vectors/` if it exists, because the rows changed. Everything gets encoded again, which takes about 3 days.
-3. **Train:** Press Start new training in the app's Training tab. It moves the current model and its log to `old_runs/`, with the date and time in their names, and starts `train_local.py` in the background. You can close the browser tab, but keep a WSL terminal open.
+3. **Train:** Press Start new training in the app's Training tab. It moves the current model and its log to `old_runs/`, with the date and time in their names, and starts `train_local.py` in the background. You can close the browser tab, but keep a WSL terminal open. Models in `old_runs/` can be renamed to anything, just give the `.txt` log the same name. Don't rename `current_model.pkl`.
 4. **Watch:** Use the app's Training tab to watch the progress.
 5. **App:** Run: streamlit run app.py
 

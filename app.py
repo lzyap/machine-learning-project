@@ -28,10 +28,10 @@ def last_accuracy(log):
 
 
 def model_name(path):
-    log = read_log("train_log.txt" if path == "local_model.pkl" else path.replace("model_", "train_log_").replace(".pkl", ".txt"))
+    log = read_log("train_log.txt" if path == "current_model.pkl" else path.replace(".pkl", ".txt"))  # an old model's log has the same name
     trained = re.findall(r"([\d,]+) of [\d,]+ trained.*accuracy now", log)  # the model is only saved on these lines
     saved = time.strftime("%d %b %Y %H:%M", time.localtime(os.path.getmtime(path)))
-    return (f"{'Current' if path == 'local_model.pkl' else 'Old'} model, {saved}, "
+    return (f"{'Current model' if path == 'current_model.pkl' else Path(path).stem}, {saved}, "
             f"trained on {trained[-1] if trained else '-'}, accuracy {last_accuracy(log)}")
 
 
@@ -56,10 +56,10 @@ def start_training(new_run):
     if new_run:  # keep the old model and log, otherwise training would continue from them
         now = time.strftime("%Y-%m-%d_%H%M")
         os.makedirs("old_runs", exist_ok=True)
-        if os.path.exists("local_model.pkl"):
-            os.replace("local_model.pkl", f"old_runs/model_{now}.pkl")
+        if os.path.exists("current_model.pkl"):
+            os.replace("current_model.pkl", f"old_runs/model_{now}.pkl")
         if os.path.exists("train_log.txt"):
-            os.replace("train_log.txt", f"old_runs/train_log_{now}.txt")
+            os.replace("train_log.txt", f"old_runs/model_{now}.txt")
     with open("train_output.txt", "w") as out:  # its own session, so closing the app doesn't stop it
         subprocess.Popen([sys.executable, "train_local.py"], stdout=out, stderr=out, start_new_session=True)
     time.sleep(1)
@@ -111,7 +111,7 @@ with tab1:
         st.error("Training crashed. " + errors[-1])
 
 with tab2:
-    models = [str(p) for p in [Path("local_model.pkl"), *sorted(Path("old_runs").glob("model_*.pkl"), reverse=True)] if p.exists()]
+    models = [str(p) for p in [Path("current_model.pkl"), *sorted(Path("old_runs").glob("*.pkl"), reverse=True)] if p.exists()]
     if not models:
         st.info("No model yet. Press Start new training in the Training tab.")
     else:

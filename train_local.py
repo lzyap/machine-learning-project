@@ -28,8 +28,8 @@ def log(line):
 
 
 def save():
-    joblib.dump(model, "local_model.tmp")  # a temp name first, so a crash can't leave a half-written model
-    os.replace("local_model.tmp", "local_model.pkl")
+    joblib.dump(model, "current_model.tmp")  # a temp name first, so a crash can't leave a half-written model
+    os.replace("current_model.tmp", "current_model.pkl")
 
 
 # 112,288 test comments, never trained on. Picked and encoded once, then the same ones are used in every run
@@ -59,9 +59,9 @@ def train_net(path):
     net.partial_fit(d["X"].astype(np.float32), d["y"], classes=CLASSES)
 
 
-# start a new run, or continue from local_model.pkl
-if os.path.exists("local_model.pkl"):
-    model = joblib.load("local_model.pkl")
+# start a new run, or continue from current_model.pkl
+if os.path.exists("current_model.pkl"):
+    model = joblib.load("current_model.pkl")
     log(f"RESUMING after step {model.step} of {PARTS + EXTRA_PASSES}")
 else:
     model = TwoModels(
