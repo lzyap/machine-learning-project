@@ -92,10 +92,10 @@ with tab3:
     for col, row in zip(st.columns(3), label_counts().itertuples()):
         col.metric(row.sentiment, f"{row.n:,}")
 
-    # new rows would change the test set, so syncing waits until training is done
-    locked = training_status() != "Done"
+    # new rows in the middle of a run would change the data under it
+    locked = training_status() in ("Running", "Stopped")
     if locked:
-        st.caption("Sync unlocks when training is done.")
+        st.caption("Sync is locked until this training run is done.")
     if button("Sync new comments", disabled=locked) and not locked:
         try:
             bar = st.progress(0, text="Syncing")

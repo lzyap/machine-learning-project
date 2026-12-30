@@ -39,13 +39,11 @@ ev = pd.read_sql(
     engine,
 )
 ev = ev[ev["message"].str.strip() != ""].reset_index(drop=True)
-if os.path.exists("test_vectors.npy"):
-    Xev = np.load("test_vectors.npy")
-else:
-    log(f"encoding {len(ev):,} test comments (about 50 minutes, only the first time)")
+Xev = np.load("test_vectors.npy") if os.path.exists("test_vectors.npy") else []
+if len(Xev) != len(ev):  # the first time, or after a sync added test rows
+    log(f"encoding {len(ev):,} test comments (about 50 minutes)")
     Xev = Encoder().transform(ev["message"].apply(clean))
     np.save("test_vectors.npy", Xev)
-assert len(Xev) == len(ev), "test_vectors.npy doesn't match the database, delete it and rerun"
 
 
 def accuracy():
