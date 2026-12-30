@@ -9,5 +9,6 @@ __pycache__/
 *.pkl
 *_log.txt
 archive/
+old_runs/
 vectors/
 train_output.txt
