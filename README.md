@@ -85,7 +85,7 @@ Files made while running: `sync_log.txt`, `vectors/`, `train_log.txt`, `current_
 
 ### Every time
 
-1. Start MySQL (after each WSL start):
+1. MySQL starts by itself with WSL. If it ever isn't running:
    ```
    sudo service mysql start
    ```
