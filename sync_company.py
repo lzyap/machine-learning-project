@@ -1,6 +1,5 @@
 import shutil
 import time
-import zlib
 from datetime import datetime
 import pandas as pd
 from sqlalchemy import text
@@ -17,7 +16,6 @@ COLS = ["cid", "pid", "upid", "uid", "username", "page_type", "message", "source
 # same columns and types as the company table.
 # Not copied, because MySQL doesn't have them: SHARD KEY, SORT KEY, FULLTEXT USING VERSION 2.
 # pid and upid are shorter, because MySQL can't use varchar(2083) in a primary key.
-# is_test is our own column.
 CREATE = """
 CREATE TABLE IF NOT EXISTS page_post_comments (
     cid varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
@@ -37,7 +35,6 @@ CREATE TABLE IF NOT EXISTS page_post_comments (
     created_timestamp datetime DEFAULT NULL,
     updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
     inserted_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    is_test tinyint NOT NULL DEFAULT 0,
     PRIMARY KEY (cid, pid, upid),
     KEY index_sentiment_status (sentiment, sentiment_by),
     KEY index_created_timestamp (created_timestamp),
@@ -46,10 +43,10 @@ CREATE TABLE IF NOT EXISTS page_post_comments (
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci
 """
 
-# new rows are inserted, rows that already exist are updated (is_test always stays the same)
+# new rows are inserted, rows that already exist are updated
 UPSERT = text(
-    f"INSERT INTO page_post_comments ({', '.join(COLS)}, is_test) "
-    f"VALUES ({', '.join(':' + c for c in COLS)}, :is_test) "
+    f"INSERT INTO page_post_comments ({', '.join(COLS)}) "
+    f"VALUES ({', '.join(':' + c for c in COLS)}) "
     "ON DUPLICATE KEY UPDATE " + ", ".join(f"{c} = VALUES({c})" for c in COLS[3:])
 )
 
@@ -75,10 +72,10 @@ def read_company(query, params=None):
 def sync():
     """Copies every labeled comment, every time, so changed labels are picked up too. Takes over an hour."""
     log("STARTING")
-    shutil.rmtree("vectors", ignore_errors=True)  # new rows shift the batches, so the encoded ones wouldn't match anymore
     with engine.begin() as conn:
         conn.execute(text(CREATE))
     total = int(read_company(f"SELECT COUNT(*) AS n FROM page_post_comments WHERE {LABELED}")["n"].iloc[0])
+    shutil.rmtree("vectors", ignore_errors=True)  # new rows shift the batches, so the encoded ones wouldn't match anymore
 
     last_cid, copied, start = "", 0, time.time()
     while True:
@@ -87,7 +84,6 @@ def sync():
                           f"AND cid >= :c ORDER BY cid LIMIT {BATCH}", {"c": last_cid})
         if df.empty:
             break
-        df["is_test"] = df["cid"].apply(lambda c: int(zlib.crc32(c.encode()) % 5 == 0))
         rows = df.astype(object).where(df.notna(), None)  # NaN/NaT -> NULL
         with engine.begin() as conn:
             conn.execute(UPSERT, rows.to_dict("records"))

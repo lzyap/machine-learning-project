@@ -17,7 +17,6 @@ PARTS = 50  # the train rows are read in 50 random parts, about 185,000 rows eac
 NET_PARTS = 5  # only the first 5 parts (about 930,000 rows) are encoded for the neural net, encoding is the slow part
 BATCH = 10000
 EXTRA_PASSES = 5  # the neural net sees the encoded rows this many more times
-TOTAL_TRAIN = 9_262_330  # train rows that aren't blank, only used for the progress in the log
 CLASSES = ["Negative", "Neutral", "Positive"]
 
 
@@ -39,7 +38,7 @@ if os.path.exists("test_vectors.npy"):
 else:
     ev = pd.read_sql(
         text("SELECT cid, message, sentiment FROM page_post_comments "
-             "WHERE is_test = 1 AND CRC32(CONCAT(cid, 'eval')) % 100 BETWEEN 7 AND 12"),
+             "WHERE CRC32(cid) % 5 = 0 AND CRC32(CONCAT(cid, 'eval')) % 100 BETWEEN 7 AND 12"),
         engine,
     )
     ev = ev[ev["message"].str.strip() != ""].reset_index(drop=True)
@@ -81,13 +80,12 @@ speed = 40  # comments/sec, only measured on batches that get encoded, the rest 
 
 for part in range(model.step, PARTS):
     df = pd.read_sql(
-        text("SELECT message, sentiment FROM page_post_comments "
-             "WHERE (is_test = 0 OR CRC32(CONCAT(cid, 'eval')) % 100 NOT BETWEEN 7 AND 12) "  # everything except the test rows
-             "AND CRC32(CONCAT(cid, 'part')) % :n = :p"),
+        text("SELECT cid, message, sentiment FROM page_post_comments WHERE CRC32(CONCAT(cid, 'part')) % :n = :p"),
         engine,
         params={"n": PARTS, "p": part},
     )
-    df = df[df["message"].str.strip() != ""].sample(frac=1, random_state=0)
+    df = df[(df["message"].str.strip() != "") & ~df["cid"].isin(ev["cid"])].sample(frac=1, random_state=0)  # never the test comments
+    total = model.trained + len(df) * (PARTS - part)  # estimate, the parts are about the same size
     for i in range(0, len(df), BATCH):
         t = time.time()
         rows = df[i:i + BATCH]
@@ -106,9 +104,9 @@ for part in range(model.step, PARTS):
             train_net(path)
 
         model.trained += len(rows)
-        hours_left = max(TOTAL_TRAIN * NET_PARTS / PARTS - model.trained, 0) / speed / 3600 + (PARTS - part) / 60  # + a minute per part
+        hours_left = max(total * NET_PARTS / PARTS - model.trained, 0) / speed / 3600 + (PARTS - part) / 60  # + a minute per part
         line = (f"part {part + 1} of {PARTS} | {note} "
-                f"| {model.trained:,} of {TOTAL_TRAIN:,} trained | about {hours_left:.1f} hours left")
+                f"| {model.trained:,} of {total:,} trained | about {hours_left:.1f} hours left")
         if i + BATCH >= len(df):
             line += f" | accuracy now {accuracy():.2f}%"
         log(line)
